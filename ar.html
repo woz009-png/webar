@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<title>Будинок на ділянці</title>
+<script type="module" src="https://cdn.jsdelivr.net/npm/@google/model-viewer@3.5.0/dist/model-viewer.min.js"></script>
+<style>
+  html, body { margin: 0; height: 100%; background: #eef1f4; font-family: -apple-system, system-ui, sans-serif; color: #1c2430; }
+  header { padding: calc(12px + env(safe-area-inset-top)) 16px 6px; }
+  h1 { font-size: 20px; margin: 0; }
+  header p { margin: 4px 0 0; font-size: 14px; opacity: .7; }
+  model-viewer { width: 100%; height: 52vh; background: linear-gradient(#dfe7ef, #f5f7f9); --poster-color: transparent; }
+  .panel { padding: 10px 16px calc(16px + env(safe-area-inset-bottom)); }
+  .row { display: flex; align-items: center; gap: 10px; margin: 8px 0; font-size: 15px; }
+  input[type=range] { flex: 1; accent-color: #2f80ed; }
+  #arBtn { width: 100%; font-size: 18px; padding: 16px; border: 0; border-radius: 14px; background: #2f80ed; color: #fff; margin-top: 6px; }
+  #arBtn:disabled { background: #9db8dc; }
+  ol { margin: 12px 0 0; padding-left: 20px; font-size: 14px; line-height: 1.45; }
+  .a { color: #c81e1e; font-weight: 600; } .b { color: #1e46c8; font-weight: 600; }
+  #msg { color: #b3261e; font-size: 14px; min-height: 1em; margin-top: 6px; }
+  #progress { height: 3px; background: #2f80ed; width: 0; transition: width .2s; }
+</style>
+</head>
+<body>
+<header>
+  <h1 id="title">Будинок на ділянці</h1>
+  <p>Перегляд у реальному розмірі 1:1</p>
+</header>
+<div id="progress"></div>
+
+<model-viewer id="mv" camera-controls shadow-intensity="1" exposure="1" touch-action="pan-y"
+              ar ar-modes="webxr scene-viewer quick-look" ar-scale="fixed" ar-placement="floor"
+              camera-orbit="35deg 65deg auto">
+  <button slot="ar-button" style="display:none"></button>
+</model-viewer>
+
+<div class="panel">
+  <div class="row"><span>Прозорість</span><input id="op" type="range" min="0.2" max="1" step="0.05" value="1"><span id="opv">100%</span></div>
+  <button id="arBtn" disabled>Завантаження моделі…</button>
+  <div id="msg"></div>
+  <ol>
+    <li>Натисніть «Дивитися на ділянці» і повільно поводіть телефоном над землею.</li>
+    <li>Перетягніть будинок пальцем, щоб <span class="a">червона віха</span> стала на кілок&nbsp;A.</li>
+    <li>Двома пальцями поверніть, щоб <span class="b">синя віха</span> стала на кілок&nbsp;B.</li>
+    <li>Тепер можна обходити будинок довкола.</li>
+  </ol>
+</div>
+
+<script type="module">
+const q = new URLSearchParams(location.search);
+const mv = document.getElementById('mv');
+const btn = document.getElementById('arBtn');
+const msg = document.getElementById('msg');
+const name = q.get('n') || 'Будинок на ділянці';
+document.getElementById('title').textContent = name;
+document.title = name;
+mv.alt = name;
+mv.src = new URL(q.get('m') || 'sites/demo/house_ar.glb', location.href).href;
+
+const HELPER = 'AR_HELPER';
+let houseMats = [];
+
+mv.addEventListener('progress', e => {
+  document.getElementById('progress').style.width = (e.detail.totalProgress * 100) + '%';
+});
+
+mv.addEventListener('load', () => {
+  houseMats = mv.model.materials.filter(m => !(m.name || '').startsWith(HELPER))
+    .map(m => ({ m, mode: m.getAlphaMode(), a: m.pbrMetallicRoughness.baseColorFactor[3] }));
+  if (mv.canActivateAR) {
+    btn.disabled = false;
+    btn.textContent = 'Дивитися на ділянці';
+  } else {
+    btn.textContent = 'AR недоступний на цьому пристрої';
+    msg.textContent = 'Відкрийте посилання на iPhone (Safari) або Android-телефоні з підтримкою AR (Chrome).';
+  }
+});
+
+mv.addEventListener('error', () => {
+  btn.textContent = 'Модель не завантажилась';
+  msg.textContent = 'Перевірте посилання на файл моделі.';
+});
+
+mv.addEventListener('ar-status', e => {
+  if (e.detail.status === 'failed') msg.textContent = 'Не вдалося запустити AR. Спробуйте ще раз при кращому освітленні.';
+});
+
+btn.onclick = () => { msg.textContent = ''; mv.activateAR(); };
+
+// Прозорість застосовується до будинку, віхи лишаються яскравими.
+const op = document.getElementById('op');
+op.oninput = () => {
+  const v = parseFloat(op.value);
+  document.getElementById('opv').textContent = Math.round(v * 100) + '%';
+  for (const { m, mode, a } of houseMats) {
+    const c = m.pbrMetallicRoughness.baseColorFactor;
+    m.pbrMetallicRoughness.setBaseColorFactor([c[0], c[1], c[2], a * v]);
+    m.setAlphaMode(v < 0.999 ? 'BLEND' : mode);   // скло та інші прозорі матеріали повертаються як були
+  }
+};
+</script>
+</body>
+</html>

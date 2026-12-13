@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Будинок на ділянці — AR</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #000; font-family: -apple-system, system-ui, sans-serif; }
+  #ar { position: fixed; inset: 0; }
+  #start { position: fixed; inset: 0; z-index: 20; display: flex; flex-direction: column; align-items: center; justify-content: center;
+           background: #10141a; color: #fff; text-align: center; padding: 24px; box-sizing: border-box; gap: 14px; }
+  #start h1 { font-size: 22px; margin: 0; }
+  #start p { margin: 0; opacity: .8; max-width: 420px; line-height: 1.4; }
+  .big { font-size: 18px; padding: 14px 26px; border: 0; border-radius: 12px; background: #2f80ed; color: #fff; }
+  .ghost { background: transparent; border: 1px solid #fff6; color: #fff; font-size: 15px; padding: 10px 18px; border-radius: 10px; }
+  #hud { position: fixed; left: 0; right: 0; bottom: 0; z-index: 10; padding: 10px 12px calc(10px + env(safe-area-inset-bottom));
+         background: linear-gradient(transparent, #000a 30%); color: #fff; display: none; }
+  #status { position: fixed; top: calc(10px + env(safe-area-inset-top)); left: 10px; right: 10px; z-index: 10; text-align: center;
+            color: #fff; background: #0008; border-radius: 10px; padding: 8px; font-size: 15px; display: none; }
+  .row { display: flex; gap: 8px; align-items: center; margin-top: 8px; }
+  .row button { flex: 1; font-size: 14px; padding: 10px 4px; border: 0; border-radius: 10px; background: #ffffff26; color: #fff; }
+  input[type=range] { flex: 1; accent-color: #2f80ed; }
+  #mv { position: fixed; inset: 0; z-index: 30; display: none; background: #10141a; }
+  #mv model-viewer { width: 100%; height: 100%; }
+  #mvClose { position: absolute; top: calc(12px + env(safe-area-inset-top)); right: 12px; z-index: 31; }
+</style>
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.147.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.147.0/examples/jsm/",
+  "mindar-image-three": "https://cdn.jsdelivr.net/npm/mind-ar@1.2.5/dist/mindar-image-three.prod.js"
+} }
+</script>
+<script type="module" src="https://cdn.jsdelivr.net/npm/@google/model-viewer@3.5.0/dist/model-viewer.min.js"></script>
+</head>
+<body>
+
+<div id="start">
+  <h1 id="title">Будинок на ділянці</h1>
+  <p>Покладіть аркуш з маркером на землю. Натисніть «Почати», дозвольте доступ до камери і наведіть телефон на візерунок.</p>
+  <button class="big" id="go">Почати</button>
+  <button class="ghost" id="noMarker">Без маркера (поставити на землю)</button>
+  <p id="err" style="color:#ff8a80"></p>
+</div>
+
+<div id="ar"></div>
+<div id="status">Наведіть камеру на маркер</div>
+
+<div id="hud">
+  <div class="row"><span style="width:92px">Прозорість</span><input id="opacity" type="range" min="0.15" max="1" step="0.05" value="1"></div>
+  <div class="row">
+    <button id="rot">Повернути 90°</button>
+    <button id="up">Вище 10 см</button>
+    <button id="down">Нижче 10 см</button>
+    <button id="hide">Сховати</button>
+  </div>
+</div>
+
+<div id="mv">
+  <button class="ghost" id="mvClose">Закрити</button>
+  <model-viewer id="mvEl" ar ar-modes="webxr scene-viewer quick-look" ar-scale="fixed" ar-placement="floor"
+                camera-controls shadow-intensity="1" touch-action="pan-y"></model-viewer>
+</div>
+
+<script type="module">
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { MindARThree } from 'mindar-image-three';
+
+// ---------- Параметри з посилання ----------
+// m  — адреса моделі .glb (обов'язково; відносна або повна)
+// a  — точка маркера: center | bl | br | tl | tr | origin   (bl = лівий нижній кут плану)
+// b  — рівень: bottom (низ моделі на землі) | zero (відмітка 0,000 на землі)
+// dy — підняти модель над маркером, м (напр. 0.45 — цоколь)
+// r  — початковий поворот, градуси (за годинниковою стрілкою, якщо дивитися згори)
+// w  — ширина візерунка маркера (рамки), м; за замовчуванням 0.18
+// t  — файл маркера .mind (за замовчуванням targets.mind поруч зі сторінкою)
+// n  — назва об'єкта
+const q = new URLSearchParams(location.search);
+const P = {
+  m: q.get('m') || 'sites/demo/house.glb',
+  a: q.get('a') || 'center',
+  b: q.get('b') || 'bottom',
+  dy: parseFloat(q.get('dy') || '0'),
+  r: parseFloat(q.get('r') || '0'),
+  w: parseFloat(q.get('w') || '0.18'),
+  t: q.get('t') || 'targets.mind',
+  n: q.get('n') || 'Будинок на ділянці',
+};
+const $ = id => document.getElementById(id);
+$('title').textContent = P.n;
+document.title = P.n + ' — AR';
+const modelUrl = new URL(P.m, location.href).href;
+
+// ---------- Завантаження моделі ----------
+let model, materials = [];
+function loadModel() {
+  return new Promise((res, rej) => new GLTFLoader().load(modelUrl, g => res(g.scene), undefined,
+    e => rej(new Error('Модель не завантажилась: ' + modelUrl))));
+}
+
+function anchorPoint(box) {
+  const { min, max } = box, c = box.getCenter(new THREE.Vector3());
+  // glTF: Y — вгору, -Z — «верх плану» Revit (північ у Revit), +X — праворуч
+  const y = P.b === 'zero' ? 0 : min.y;
+  switch (P.a) {
+    case 'bl': return new THREE.Vector3(min.x, y, max.z);
+    case 'br': return new THREE.Vector3(max.x, y, max.z);
+    case 'tl': return new THREE.Vector3(min.x, y, min.z);
+    case 'tr': return new THREE.Vector3(max.x, y, min.z);
+    case 'origin': return new THREE.Vector3(0, y, 0);
+    default: return new THREE.Vector3(c.x, y, c.z);
+  }
+}
+
+function setOpacity(v) {
+  for (const m of materials) {
+    m.transparent = v < 0.999;
+    m.opacity = v;
+    m.depthWrite = v >= 0.999;
+    m.needsUpdate = true;
+  }
+}
+
+// ---------- AR з маркером (MindAR) ----------
+let mindar, holder, yawGroup, lift = P.dy, yaw = P.r;
+
+async function startMarkerAR() {
+  $('go').disabled = true; $('go').textContent = 'Завантаження…'; $('err').textContent = '';
+  try {
+    model = await loadModel();
+    model.traverse(o => {
+      if (o.isMesh) {
+        o.material = Array.isArray(o.material) ? o.material.map(m => m.clone()) : o.material.clone();
+        (Array.isArray(o.material) ? o.material : [o.material]).forEach(m => materials.push(m));
+      }
+    });
+    const box = new THREE.Box3().setFromObject(model);
+    const p = anchorPoint(box);
+    model.position.sub(p);
+
+    mindar = new MindARThree({
+      container: $('ar'),
+      imageTargetSrc: new URL(P.t, location.href).href,
+      uiScanning: 'no', uiLoading: 'no',
+      filterMinCF: 0.0001, filterBeta: 0.01,   // менше тремтіння
+      missTolerance: 10, warmupTolerance: 3,
+    });
+    const { renderer, scene, camera } = mindar;
+    renderer.outputEncoding = THREE.sRGBEncoding;
+    scene.add(new THREE.HemisphereLight(0xffffff, 0x666655, 1.1));
+    const sun = new THREE.DirectionalLight(0xffffff, 0.9); sun.position.set(1, 2, 3); scene.add(sun);
+
+    // Простір маркера: ширина візерунка = 1, площина XY, Z — від аркуша вгору.
+    holder = new THREE.Group();
+    holder.scale.setScalar(1 / P.w);           // 1 м моделі = 1/w ширин маркера
+    holder.rotation.x = Math.PI / 2;           // Y моделі (вгору) → нормаль аркуша
+    yawGroup = new THREE.Group();
+    holder.add(yawGroup);
+    yawGroup.add(model);
+    applyTransform();
+
+    const anchor = mindar.addAnchor(0);
+    anchor.group.add(holder);
+    anchor.onTargetFound = () => { $('status').textContent = P.n; };
+    anchor.onTargetLost = () => { $('status').textContent = 'Наведіть камеру на маркер'; };
+
+    await mindar.start();
+    const farFix = () => { camera.far = 1e9; camera.updateProjectionMatrix(); };
+    farFix(); addEventListener('resize', () => setTimeout(farFix, 50));
+    renderer.setAnimationLoop(() => renderer.render(scene, camera));
+
+    $('start').style.display = 'none';
+    $('hud').style.display = 'block';
+    $('status').style.display = 'block';
+  } catch (e) {
+    console.error(e);
+    $('err').textContent = (e && e.message) ? e.message : 'Не вдалося запустити камеру';
+    $('go').disabled = false; $('go').textContent = 'Спробувати ще раз';
+  }
+}
+
+function applyTransform() {
+  yawGroup.rotation.y = -THREE.MathUtils.degToRad(yaw);
+  yawGroup.position.y = lift;
+}
+
+// ---------- Без маркера: вбудований AR телефона (Quick Look / Scene Viewer) ----------
+function openNoMarker() {
+  // Окрема сторінка з віхами A/B: модель house_ar.glb поруч із house.glb
+  const p = new URLSearchParams({ m: P.m.replace(/\.glb$/i, '_ar.glb'), n: P.n });
+  location.href = 'ar.html?' + p.toString();
+}
+
+// ---------- Кнопки ----------
+$('go').onclick = startMarkerAR;
+$('noMarker').onclick = openNoMarker;
+$('mvClose').onclick = () => location.reload();
+$('opacity').oninput = e => setOpacity(parseFloat(e.target.value));
+$('rot').onclick = () => { yaw = (yaw + 90) % 360; applyTransform(); };
+$('up').onclick = () => { lift += 0.1; applyTransform(); };
+$('down').onclick = () => { lift -= 0.1; applyTransform(); };
+$('hide').onclick = () => { holder.visible = !holder.visible; $('hide').textContent = holder.visible ? 'Сховати' : 'Показати'; };
+</script>
+</body>
+</html>
