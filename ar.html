@@ -57,6 +57,11 @@ document.getElementById('title').textContent = name;
 document.title = name;
 mv.alt = name;
 mv.src = new URL(q.get('m') || 'sites/demo/house_ar.glb', location.href).href;
+// s=auto — тестовий режим: модель можна зменшувати пальцями (для перевірки в кімнаті)
+if (q.get('s') === 'auto') {
+  mv.setAttribute('ar-scale', 'auto');
+  document.querySelector('header p').textContent = 'ТЕСТОВИЙ РЕЖИМ: масштаб можна змінювати пальцями';
+}
 
 const HELPER = 'AR_HELPER';
 let houseMats = [];
