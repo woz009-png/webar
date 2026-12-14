@@ -65,6 +65,7 @@
 <script type="module">
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { MindARThree } from 'mindar-image-three';
 
 // ---------- Параметри з посилання ----------
@@ -95,7 +96,7 @@ const modelUrl = new URL(P.m, location.href).href;
 // ---------- Завантаження моделі ----------
 let model, materials = [];
 function loadModel() {
-  return new Promise((res, rej) => new GLTFLoader().load(modelUrl, g => res(g.scene), undefined,
+  return new Promise((res, rej) => new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).load(modelUrl, g => res(g.scene), undefined,
     e => rej(new Error('Модель не завантажилась: ' + modelUrl))));
 }
 
